@@ -1,0 +1,6 @@
+runtime/
+wechat_sign_config.ini
+*.log
+*.tmp
+__pycache__/
+*.pyc
