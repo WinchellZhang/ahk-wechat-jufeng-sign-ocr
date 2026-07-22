@@ -496,9 +496,12 @@ VerifyWeChatWindowRect(hwnd) {
 }
 
 FindWeChatWindow() {
+    global
     bestHwnd := 0
     bestArea := 0
-    for exeName in ["Weixin.exe", "Weixin2.exe", "WeChat.exe"] {
+    targetExe := GetConfiguredWeChatExeName()
+    exeNames := targetExe ? [targetExe] : ["Weixin.exe", "Weixin2.exe", "WeChat.exe"]
+    for exeName in exeNames {
         for hwnd in WinGetList("ahk_exe " exeName) {
             if WinGetMinMax("ahk_id " hwnd) != -1 {
                 try {
@@ -513,6 +516,15 @@ FindWeChatWindow() {
         }
     }
     return bestHwnd
+}
+
+GetConfiguredWeChatExeName() {
+    global
+    if !Config.WeChatExe {
+        return ""
+    }
+    SplitPath(Config.WeChatExe, &fileName)
+    return fileName
 }
 
 FindMiniProgramWindow() {
