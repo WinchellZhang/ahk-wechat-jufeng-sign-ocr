@@ -429,14 +429,28 @@ PrepareWeChat() {
             return false
         }
 
-        WinActivate("ahk_id " hwnd)
-        if !WinWaitActive("ahk_id " hwnd, , 5) {
-            Fail("Could not activate WeChat window.")
-            return false
+        Sleep(800)
+        refreshedHwnd := FindWeChatWindow()
+        if refreshedHwnd {
+            hwnd := refreshedHwnd
         }
-        WinRestore("ahk_id " hwnd)
+        if !WinExist("ahk_id " hwnd) {
+            Log("warning: WeChat window handle disappeared, retrying.")
+            continue
+        }
+
+        try WinActivate("ahk_id " hwnd)
+        if !WinWaitActive("ahk_id " hwnd, , 5) {
+            Log("warning: could not activate WeChat window, continuing with hwnd=" hwnd)
+        }
+        try WinRestore("ahk_id " hwnd)
         pos := CenterWindowRect(Config.WindowW, Config.WindowH)
-        WinMove(pos.X, pos.Y, Config.WindowW, Config.WindowH, "ahk_id " hwnd)
+        try {
+            WinMove(pos.X, pos.Y, Config.WindowW, Config.WindowH, "ahk_id " hwnd)
+        } catch as err {
+            Log("warning: could not move WeChat window, retrying. " err.Message)
+            continue
+        }
         Sleep(500)
         if VerifyWeChatWindowRect(hwnd) {
             Log("prepared hwnd=" hwnd " centered=" Config.SearchX "," Config.SearchY "," Config.SearchW "," Config.SearchH)
@@ -547,6 +561,25 @@ FindMiniProgramWindow() {
                     bestArea := area
                     bestHwnd := hwnd
                 }
+            }
+        }
+    }
+    if bestHwnd {
+        return bestHwnd
+    }
+    for hwnd in WinGetList("ahk_exe WeChatAppEx.exe") {
+        if WinGetMinMax("ahk_id " hwnd) = -1 {
+            continue
+        }
+        try {
+            WinGetPos(&x, &y, &w, &h, "ahk_id " hwnd)
+            if w < Config.MinActionWindowW || h < Config.MinActionWindowH {
+                continue
+            }
+            area := w * h
+            if area > bestArea {
+                bestArea := area
+                bestHwnd := hwnd
             }
         }
     }
@@ -715,6 +748,11 @@ GetFallbackClickTarget(fileName) {
     global
     rect := GetActionWindowRect()
     switch fileName {
+        case "wechat_search_box.png":
+            return {
+                X: rect.X + Config.SearchBoxClickX,
+                Y: rect.Y + Config.SearchBoxClickY
+            }
         case "jufeng_club_entry.png":
             return {
                 X: rect.X + Config.JuFengEntryFallbackClickX,
@@ -1170,7 +1208,7 @@ CaptureScreen(prefix) {
     script := ProjectDir "\tools\capture_screen.ps1"
     RunWait('powershell -NoProfile -ExecutionPolicy Bypass -File "' script '" -OutFile "' target '"', , "Hide")
     if !FileExist(target) {
-        Fail("Screenshot failed.")
+        Log("warning: screenshot failed, continuing without capture.")
         return ""
     }
     Log("screenshot " target)
