@@ -7,6 +7,7 @@ global ImageDir := ProjectDir "\assets\images"
 global RuntimeDir := ProjectDir "\runtime"
 global CaptureDir := RuntimeDir "\captures"
 global LogFile := RuntimeDir "\automation.log"
+global ErrorLogFile := RuntimeDir "\ahk_errors.log"
 global ActionWindowStatePath := RuntimeDir "\action_window.ini"
 global ConfigPath := ProjectDir "\wechat_sign_config.ini"
 global CliMode := A_Args.Length > 0
@@ -16,18 +17,23 @@ global ContinueRequested := false
 global AbortRequested := false
 global RestartRequested := false
 global RestartStep := 1
+global ImmediateStepNo := 0
 global CurrentStep := 0
 global OperationIndex := 0
 global PathGui := ""
 global WindowOutlineGui := ""
 global UiOutlineGui := ""
+global AssistGui := ""
 global ConsoleGui := ""
 global ConsoleEdit := ""
+global GlobalHotkeysEnabled := false
+global GlobalHotkeyCheckbox := ""
 
 Main()
 
 Main() {
     global
+    OnError(HandleScriptError)
     DirCreate(RuntimeDir)
     DirCreate(CaptureDir)
     DirCreate(ImageDir)
@@ -68,6 +74,27 @@ Main() {
     }
 
     ShowGui()
+}
+
+HandleScriptError(error, mode) {
+    global
+    message := "AHK runtime error: " error.Message
+        . " | file=" error.File
+        . " | line=" error.Line
+        . " | what=" error.What
+        . " | extra=" error.Extra
+    try Log(message)
+    try FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " " message "`n", ErrorLogFile, "UTF-8")
+    try {
+        if IsObject(ConsoleEdit) {
+            ConsoleEdit.Value .= FormatTime(, "HH:mm:ss") "  " message "`r`n"
+        } else {
+            MsgBox(message, AppTitle, "Icon!")
+        }
+    }
+    AbortRequested := true
+    ContinueRequested := true
+    return true
 }
 
 ShowGui() {
@@ -247,21 +274,79 @@ RunFlow(startStep := 1) {
 
 ShowConsole() {
     global
-    if IsObject(ConsoleGui) {
-        ConsoleGui.Show()
+    if IsObject(AssistGui) {
+        AssistGui.Show()
         return
     }
-    ConsoleGui := Gui("+AlwaysOnTop", AppTitle " Console")
-    ConsoleGui.SetFont("s10", "Microsoft YaHei UI")
-    ConsoleGui.AddText("w620", "辅助模式：按 C/F8 继续，R 重跑，F9 记录鼠标位置，Esc 中止。")
-    ConsoleEdit := ConsoleGui.AddEdit("w620 h300 ReadOnly -Wrap")
-    ConsoleGui.Show()
-    Hotkey("c", (*) => RequestContinue(), "On")
-    Hotkey("F8", (*) => RequestContinue(), "On")
-    Hotkey("r", (*) => RequestRestart(), "On")
-    Hotkey("F9", (*) => RecordMousePosition(), "On")
-    Hotkey("Esc", (*) => RequestAbort(), "On")
+    AssistGui := Gui("+AlwaysOnTop", AppTitle " Assisted Automation")
+    AssistGui.SetFont("s10", "Microsoft YaHei UI")
+    AssistGui.AddText("x12 y12 w390 h24", "步骤控制")
+    AssistGui.AddText("x430 y12 w620 h24", "控制台日志")
+    AddStepControlRows(AssistGui)
+    GlobalHotkeyCheckbox := AssistGui.AddCheckbox("x760 y10 w280 h24", "启用全局快捷键")
+    GlobalHotkeyCheckbox.Value := 0
+    GlobalHotkeyCheckbox.OnEvent("Click", (*) => ToggleGlobalHotkeys())
+    ConsoleEdit := AssistGui.AddEdit("x430 y42 w620 h510 ReadOnly -Wrap")
+    AssistGui.OnEvent("Close", (*) => RequestAbort())
+    AssistGui.Show("w1060 h570")
+    Hotkey("c", (*) => RequestContinue(), "Off")
+    Hotkey("F8", (*) => RequestContinue(), "Off")
+    Hotkey("r", (*) => RequestRestart(), "Off")
+    Hotkey("F9", (*) => RecordMousePosition(), "Off")
+    Hotkey("Esc", (*) => RequestAbort(), "Off")
     ConsoleLog("辅助模式已启动。")
+}
+
+ToggleGlobalHotkeys() {
+    global
+    GlobalHotkeysEnabled := GlobalHotkeyCheckbox.Value = 1
+    mode := GlobalHotkeysEnabled ? "On" : "Off"
+    Hotkey("c", mode)
+    Hotkey("F8", mode)
+    Hotkey("r", mode)
+    Hotkey("F9", mode)
+    Hotkey("Esc", mode)
+    ConsoleLog("全局快捷键：" (GlobalHotkeysEnabled ? "已开启" : "已关闭"))
+}
+
+AddStepControlRows(guiObj) {
+    y := 42
+    for stepNo, description in StepDescriptions() {
+        button := guiObj.AddButton("x12 y" y " w110 h30", "执行第 " stepNo " 步")
+        button.OnEvent("Click", MakeStepHandler(stepNo))
+        guiObj.AddText("x132 y" (y + 6) " w280 h40", description)
+        y += 54
+    }
+}
+
+MakeStepHandler(stepNo) {
+    return (*) => RequestRunStep(stepNo)
+}
+
+StepDescriptions() {
+    return [
+        "准备微信窗口 → 居中 → 校验主窗口大小",
+        "定位搜索框 → 输入中文关键词“影视飓风”",
+        "点击搜索结果 → 打开“影视飓风Club”小程序窗口",
+        "检测小程序新人弹窗 → 关闭或领取",
+        "定位小程序窗口底部 → 点击“我的”",
+        "向下滚动 → 寻找便捷跳转/日历签到区域",
+        "点击小程序中的“日历签到”入口",
+        "截图 → 图片识别 + OCR 判断签到状态",
+        "判断需要签到 → 点击签到并复核结果"
+    ]
+}
+
+RequestRunStep(stepNo) {
+    global
+    if stepNo < 1 || stepNo > 9 {
+        return
+    }
+    RestartStep := stepNo
+    ImmediateStepNo := stepNo
+    RestartRequested := true
+    ContinueRequested := true
+    ConsoleLog("步骤按钮请求：从第 " stepNo " 步开始。")
 }
 
 ConsoleLog(message) {
@@ -368,6 +453,18 @@ Step(message, stepNo := 0) {
     if !AssistMode {
         return
     }
+    requestedRestart := RestartRequested
+    requestedImmediateStep := ImmediateStepNo
+    if requestedImmediateStep = stepNo {
+        ImmediateStepNo := 0
+        RestartRequested := false
+        CurrentStep := stepNo
+        ConsoleLog("按钮直接执行第 " stepNo " 步：" message)
+        return
+    }
+    if requestedRestart {
+        throw Error("__RESTART_FLOW__")
+    }
     CurrentStep := stepNo
     ContinueRequested := false
     RestartRequested := false
@@ -417,68 +514,154 @@ WaitForAssistExit() {
 
 PrepareWeChat() {
     global
-    loop Config.LoginRetryCount {
-        hwnd := FindWeChatWindow()
-        if !hwnd && FileExist(Config.WeChatExe) {
-            Run(Config.WeChatExe)
-            Sleep(Config.StartupWaitMs)
-            hwnd := FindWeChatWindow()
-        }
+    launched := false
+    loginHwnd := 0
+    lastEnterAt := 0
+    deadline := A_TickCount + Config.LoginWaitMs
+
+    loop {
+        ; Only a window with the formal main-window dimensions may enter the centering path.
+        loggedInSmall := false
+        hwnd := FindMainWeChatWindow()
         if !hwnd {
-            Fail("No visible WeChat window found.")
-            return false
+            ; A logged-in WeChat window can still be smaller than the configured target size.
+            hwnd := FindLoggedInWeChatWindow()
+            if hwnd {
+                loggedInSmall := true
+                Log("检测到已登录微信界面（搜索框图像），允许进入居中流程 hwnd=" hwnd)
+            }
         }
-
-        Sleep(800)
-        refreshedHwnd := FindWeChatWindow()
-        if refreshedHwnd {
-            hwnd := refreshedHwnd
-        }
-        if !WinExist("ahk_id " hwnd) {
-            Log("warning: WeChat window handle disappeared, retrying.")
+        if hwnd {
+            try WinActivate("ahk_id " hwnd)
+            if !WinWaitActive("ahk_id " hwnd, , 5) {
+                Log("warning: could not activate formal WeChat window, hwnd=" hwnd)
+            }
+            try WinRestore("ahk_id " hwnd)
+            beforeRect := GetWindowRectObject(hwnd)
+            if !loggedInSmall && (beforeRect.W < Config.MainWindowMinW || beforeRect.H < Config.MainWindowMinH) {
+                continue
+            }
+        pos := CenterWindowRect(Config.WindowW, Config.WindowH, hwnd)
+            DrawPreparationDiagnostics({ X: pos.X, Y: pos.Y, W: Config.WindowW, H: Config.WindowH }, beforeRect, "微信主窗口：移动前", hwnd)
+            Log("prepare before hwnd=" hwnd " rect=" beforeRect.X "," beforeRect.Y "," beforeRect.W "," beforeRect.H
+                . " target=" pos.X "," pos.Y "," Config.WindowW "," Config.WindowH)
+            try {
+                WinMove(pos.X, pos.Y, Config.WindowW, Config.WindowH, "ahk_id " hwnd)
+            } catch as err {
+                Log("warning: could not move formal WeChat window, retrying. " err.Message)
+                Sleep(300)
+                continue
+            }
+            Sleep(500)
+            afterRect := GetWindowRectObject(hwnd)
+            DrawPreparationDiagnostics({ X: pos.X, Y: pos.Y, W: Config.WindowW, H: Config.WindowH }, afterRect, "微信主窗口：移动后", hwnd)
+            Log("prepare after hwnd=" hwnd " rect=" afterRect.X "," afterRect.Y "," afterRect.W "," afterRect.H)
+            if VerifyWeChatWindowRect(hwnd) {
+                Log("prepared hwnd=" hwnd " centered=" Config.SearchX "," Config.SearchY "," Config.SearchW "," Config.SearchH)
+                return hwnd
+            }
+            if A_TickCount >= deadline {
+                return false
+            }
+            Sleep(300)
             continue
         }
 
-        try WinActivate("ahk_id " hwnd)
-        if !WinWaitActive("ahk_id " hwnd, , 5) {
-            Log("warning: could not activate WeChat window, continuing with hwnd=" hwnd)
-        }
-        try WinRestore("ahk_id " hwnd)
-        pos := CenterWindowRect(Config.WindowW, Config.WindowH)
-        try {
-            WinMove(pos.X, pos.Y, Config.WindowW, Config.WindowH, "ahk_id " hwnd)
-        } catch as err {
-            Log("warning: could not move WeChat window, retrying. " err.Message)
+        ; A small WeChat window is the login window. Keep its position unchanged.
+        smallHwnd := FindSmallWeChatWindow()
+        if !smallHwnd {
+            if !launched && FileExist(Config.WeChatExe) {
+                Run(Config.WeChatExe)
+                launched := true
+                Log("微信未找到，已启动：" Config.WeChatExe)
+                Sleep(Config.StartupWaitMs)
+                continue
+            }
+            if A_TickCount >= deadline {
+                Fail("等待微信正式主窗口超时：没有检测到登录后的正常窗口。")
+                return false
+            }
+            Sleep(300)
             continue
         }
-        Sleep(500)
-        if VerifyWeChatWindowRect(hwnd) {
-            Log("prepared hwnd=" hwnd " centered=" Config.SearchX "," Config.SearchY "," Config.SearchW "," Config.SearchH)
-            return hwnd
+
+        smallRect := GetWindowRectObject(smallHwnd)
+        DrawPreparationDiagnostics("", smallRect, "微信登录小窗：仅识别，不移动", smallHwnd)
+        if loginHwnd != smallHwnd {
+            loginHwnd := smallHwnd
+            lastEnterAt := 0
+            Log("检测到微信登录/小窗 hwnd=" smallHwnd " rect=" smallRect.X "," smallRect.Y "," smallRect.W "," smallRect.H)
         }
-        if !AssistMode || A_Index >= Config.LoginRetryCount {
+        try WinActivate("ahk_id " smallHwnd)
+        if WinWaitActive("ahk_id " smallHwnd, , 2) {
+            if lastEnterAt = 0 || A_TickCount - lastEnterAt >= Config.LoginEnterIntervalMs {
+                try {
+                    Send("{Enter}")
+                    lastEnterAt := A_TickCount
+                    Output("检测到微信登录小窗，保持原位并自动按 Enter，等待正式微信主窗口...")
+                    Log("sent Enter to login window hwnd=" smallHwnd)
+                } catch as err {
+                    Log("warning: could not send Enter to login window. " err.Message)
+                }
+            }
+        }
+        if A_TickCount >= deadline {
+            Fail("等待微信登录完成超时：已自动聚焦登录小窗并按 Enter，但正式主窗口没有出现。")
             return false
         }
-        Step("微信当前像是登录窗口或不可调节小窗 → 请先完成登录并打开正常微信主窗口 → 按 C/F8 后重试居中和尺寸校验。", 1)
+        Sleep(400)
     }
-    return false
 }
 
-CenterWindowRect(width, height) {
-    left := 0
-    top := 0
-    right := A_ScreenWidth
-    bottom := A_ScreenHeight
-    try {
-        MonitorGetWorkArea(1, &left, &top, &right, &bottom)
-    }
-    workW := right - left
-    workH := bottom - top
-    x := left + Floor((workW - width) / 2)
-    y := top + Floor((workH - height) / 2)
+GetWindowRectObject(hwnd) {
+    WinGetPos(&x, &y, &w, &h, "ahk_id " hwnd)
+    return { X: x, Y: y, W: w, H: h }
+}
+
+CenterWindowRect(width, height, hwnd := 0) {
+    workArea := GetWindowMonitorWorkArea(hwnd)
+    left := workArea.X
+    top := workArea.Y
+    right := workArea.X + workArea.W
+    bottom := workArea.Y + workArea.H
+    x := left + Floor((workArea.W - width) / 2)
+    y := top + Floor((workArea.H - height) / 2)
     x := Max(left, Min(x, right - width))
     y := Max(top, Min(y, bottom - height))
     return { X: x, Y: y }
+}
+
+GetWindowMonitorWorkArea(hwnd := 0) {
+    ; Centering and diagnostics use the primary monitor work area, never the login window's monitor.
+    monitorNumber := 0
+    try monitorNumber := MonitorGetPrimary()
+    if monitorNumber {
+        try {
+            MonitorGetWorkArea(monitorNumber, &left, &top, &right, &bottom)
+            return { X: left, Y: top, W: right - left, H: bottom - top }
+        }
+    }
+    monitorHandle := DllCall("User32\MonitorFromPoint", "Int", 0, "Int", 0, "UInt", 2, "Ptr")
+    if monitorHandle {
+        monitorInfo := Buffer(40, 0)
+        NumPut("UInt", 40, monitorInfo, 0)
+        if DllCall("User32\GetMonitorInfoW", "Ptr", monitorHandle, "Ptr", monitorInfo) {
+            left := NumGet(monitorInfo, 20, "Int")
+            top := NumGet(monitorInfo, 24, "Int")
+            right := NumGet(monitorInfo, 28, "Int")
+            bottom := NumGet(monitorInfo, 32, "Int")
+            return { X: left, Y: top, W: right - left, H: bottom - top }
+        }
+    }
+    try {
+        MonitorGetWorkArea(1, &left, &top, &right, &bottom)
+    } catch {
+        left := 0
+        top := 0
+        right := A_ScreenWidth
+        bottom := A_ScreenHeight
+    }
+    return { X: left, Y: top, W: right - left, H: bottom - top }
 }
 
 VerifyWeChatWindowRect(hwnd) {
@@ -486,7 +669,10 @@ VerifyWeChatWindowRect(hwnd) {
     WinGetPos(&x, &y, &w, &h, "ahk_id " hwnd)
     tolerance := Config.WindowSizeTolerance
     sizeOk := Abs(w - Config.WindowW) <= tolerance && Abs(h - Config.WindowH) <= tolerance
-    insideScreen := x >= 0 && y >= 0 && x + w <= A_ScreenWidth && y + h <= A_ScreenHeight
+    workArea := GetWindowMonitorWorkArea(hwnd)
+    insideScreen := x >= workArea.X && y >= workArea.Y
+        && x + w <= workArea.X + workArea.W
+        && y + h <= workArea.Y + workArea.H
     Config.SearchX := x
     Config.SearchY := y
     Config.SearchW := w
@@ -511,6 +697,12 @@ VerifyWeChatWindowRect(hwnd) {
 
 FindWeChatWindow() {
     global
+    mainHwnd := FindMainWeChatWindow()
+    return mainHwnd ? mainHwnd : FindSmallWeChatWindow()
+}
+
+FindMainWeChatWindow() {
+    global
     bestHwnd := 0
     bestArea := 0
     targetExe := GetConfiguredWeChatExeName()
@@ -520,11 +712,101 @@ FindWeChatWindow() {
             if WinGetMinMax("ahk_id " hwnd) != -1 {
                 try {
                     WinGetPos(, , &w, &h, "ahk_id " hwnd)
+                    if w < Config.MainWindowMinW || h < Config.MainWindowMinH {
+                        continue
+                    }
                     area := w * h
                     if area > bestArea {
                         bestArea := area
                         bestHwnd := hwnd
                     }
+                }
+            }
+        }
+    }
+    return bestHwnd
+}
+
+FindLoggedInWeChatWindow() {
+    global
+    targetExe := GetConfiguredWeChatExeName()
+    exeNames := targetExe ? [targetExe] : ["Weixin.exe", "Weixin2.exe", "WeChat.exe"]
+    bestHwnd := 0
+    bestArea := 0
+    for exeName in exeNames {
+        for hwnd in WinGetList("ahk_exe " exeName) {
+            if WinGetMinMax("ahk_id " hwnd) = -1 {
+                continue
+            }
+            try {
+                WinGetPos(, , &w, &h, "ahk_id " hwnd)
+                if w < 280 || h < 300 {
+                    continue
+                }
+                if !IsLoggedInWeChatUi(hwnd) {
+                    continue
+                }
+                area := w * h
+                if area > bestArea {
+                    bestArea := area
+                    bestHwnd := hwnd
+                }
+            }
+        }
+    }
+    return bestHwnd
+}
+
+IsLoggedInWeChatUi(hwnd) {
+    global
+    rect := GetWindowRectObject(hwnd)
+    savedX := Config.SearchX
+    savedY := Config.SearchY
+    savedW := Config.SearchW
+    savedH := Config.SearchH
+    try {
+        Config.SearchX := rect.X
+        Config.SearchY := rect.Y
+        Config.SearchW := rect.W
+        Config.SearchH := rect.H
+        if IsObject(AssistGui) {
+            try AssistGui.Hide()
+            Sleep(100)
+        }
+        result := FindImage("wechat_search_box.png")
+    } catch {
+        result := { Found: false }
+    }
+    if IsObject(AssistGui) {
+        try AssistGui.Show()
+    }
+    Config.SearchX := savedX
+    Config.SearchY := savedY
+    Config.SearchW := savedW
+    Config.SearchH := savedH
+    return result.Found
+}
+
+FindSmallWeChatWindow() {
+    global
+    bestHwnd := 0
+    bestArea := 0
+    targetExe := GetConfiguredWeChatExeName()
+    exeNames := targetExe ? [targetExe] : ["Weixin.exe", "Weixin2.exe", "WeChat.exe"]
+    for exeName in exeNames {
+        for hwnd in WinGetList("ahk_exe " exeName) {
+            if WinGetMinMax("ahk_id " hwnd) = -1 {
+                continue
+            }
+            try {
+                WinGetPos(, , &w, &h, "ahk_id " hwnd)
+                if w >= Config.MainWindowMinW && h >= Config.MainWindowMinH {
+                    continue
+                }
+                area := w * h
+                if area > bestArea {
+                    bestArea := area
+                    bestHwnd := hwnd
                 }
             }
         }
@@ -635,7 +917,7 @@ ListWeChatWindows() {
 
 ClickImage(fileName, label, required := true) {
     global
-    result := FindImage(fileName)
+    result := FindImageWithRetry(fileName, label)
     if result.Found {
         CoordMode("Mouse", "Screen")
         uiRect := GetImageMatchRect(fileName, result)
@@ -668,6 +950,33 @@ ClickImage(fileName, label, required := true) {
     }
     Log("not found " fileName)
     return false
+}
+
+FindImageWithRetry(fileName, label := "") {
+    global
+    result := { Found: false, X: 0, Y: 0 }
+    if !FileExist(ImageDir "\" fileName) {
+        Log("image asset missing, no retry: " fileName)
+        return result
+    }
+    attempts := Max(1, Config.ImageRetryCount)
+    loop attempts {
+        result := FindImage(fileName)
+        if result.Found {
+            if A_Index > 1 {
+                Log("image found after retry " A_Index "/" attempts ": " fileName)
+            }
+            return result
+        }
+        if A_Index < attempts {
+            Log("image not found, retry " (A_Index + 1) "/" attempts
+                . (label ? " label=" label : "")
+                . ": " fileName)
+            Sleep(Config.ImageRetryDelayMs)
+        }
+    }
+    Log("image retry exhausted " attempts " attempts: " fileName)
+    return result
 }
 
 ClickPoint(targetX, targetY, label) {
@@ -1030,6 +1339,32 @@ ClearMousePathPreview() {
     PathGui := ""
 }
 
+DrawPreparationDiagnostics(expectedRect, actualRect, label, hwnd := 0) {
+    global
+    if !AssistMode {
+        return
+    }
+    ClearWindowOutline()
+    WindowOutlineGui := Gui("-Caption +AlwaysOnTop +ToolWindow +E0x20", "Window Diagnostics")
+    WindowOutlineGui.BackColor := "Fuchsia"
+    WindowOutlineGui.MarginX := 0
+    WindowOutlineGui.MarginY := 0
+    WindowOutlineGui.SetFont("s9 Bold", "Microsoft YaHei UI")
+    screenRect := GetWindowMonitorWorkArea(hwnd)
+    AddOutline(WindowOutlineGui, screenRect.X, screenRect.Y, screenRect.W, screenRect.H, "Yellow")
+    if IsObject(expectedRect) {
+        AddOutline(WindowOutlineGui, expectedRect.X, expectedRect.Y, expectedRect.W, expectedRect.H, "Green")
+    }
+    AddOutline(WindowOutlineGui, actualRect.X, actualRect.Y, actualRect.W, actualRect.H, "Red")
+    WindowOutlineGui.AddText("x" (screenRect.X + 8) " y" (screenRect.Y + 8) " w720 h24 cYellow BackgroundTrans", "YELLOW screen work area")
+    if IsObject(expectedRect) {
+        WindowOutlineGui.AddText("x" (expectedRect.X + 8) " y" (expectedRect.Y + 8) " w420 h24 cGreen BackgroundTrans", "GREEN target " expectedRect.X "," expectedRect.Y "," expectedRect.W "," expectedRect.H)
+    }
+    WindowOutlineGui.AddText("x" (actualRect.X + 8) " y" (actualRect.Y + 34) " w520 h24 cRed BackgroundTrans", label " RED actual " actualRect.X "," actualRect.Y "," actualRect.W "," actualRect.H)
+    WindowOutlineGui.Show("x0 y0 w" A_ScreenWidth " h" A_ScreenHeight " NoActivate")
+    WinSetTransColor("Fuchsia 220", WindowOutlineGui)
+}
+
 DrawWindowOutline(rect, label := "") {
     global
     if !AssistMode {
@@ -1097,8 +1432,8 @@ AddOutline(guiObj, x, y, w, h, color) {
 
 DecideSignState(capturePath := "") {
     global
-    imageSigned := FindImage("today_signed.png")
-    signButton := FindImage("sign_button.png")
+    imageSigned := FindImageWithRetry("today_signed.png", "signed state")
+    signButton := FindImageWithRetry("sign_button.png", "sign button")
     ocrText := capturePath ? ReadOcrText(capturePath) : ""
     normalized := StrLower(RegExReplace(ocrText, "\s+", ""))
     signedByOcr := HasAnyText(normalized, ["今日已签到", "已签到", "已签", "连续签到"])
@@ -1227,6 +1562,8 @@ LoadConfig(path) {
         "SearchW", A_ScreenWidth,
         "SearchH", A_ScreenHeight,
         "ImageTolerance", 80,
+        "ImageRetryCount", 6,
+        "ImageRetryDelayMs", 1000,
         "ClickOffsetX", 8,
         "ClickOffsetY", 8,
         "SearchBoxExtraClickOffsetX", 10,
@@ -1239,6 +1576,10 @@ LoadConfig(path) {
         "WindowSizeTolerance", 8,
         "MinActionWindowW", 320,
         "MinActionWindowH", 500,
+        "MainWindowMinW", 700,
+        "MainWindowMinH", 600,
+        "LoginWaitMs", 120000,
+        "LoginEnterIntervalMs", 5000,
         "FallbackTargetBoxSize", 56,
         "LoginRetryCount", 3,
         "MiniProgramTitle", "影视飓风Club",
@@ -1270,6 +1611,11 @@ LoadConfig(path) {
         } else if Type(value) = "Float" {
             obj.%key% := Float(obj.%key%)
         }
+    }
+    ; Repair legacy ANSI/English values so the search step always uses the intended Chinese keyword.
+    if obj.SearchKeyword != "影视飓风" {
+        obj.SearchKeyword := "影视飓风"
+        try IniWrite(obj.SearchKeyword, path, "wechat", "SearchKeyword")
     }
     return obj
 }

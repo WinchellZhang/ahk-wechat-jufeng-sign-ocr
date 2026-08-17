@@ -1,0 +1,15 @@
+Run this assisted v1 flow with:
+
+  ..\run_macrocreator_v1_assist.cmd
+
+Do not double-click wechat_sign_macrocreator.ahk on this machine right now.
+The current Windows .ahk association uses AutoHotkey v2 Launcher, and that
+Launcher looks for a missing v1 path:
+
+  C:\Program Files\AutoHotkey\v1.1.37.02\AutoHotkeyU64.exe
+
+This project now has a verified v1 runner here:
+
+  %LOCALAPPDATA%\AutoHotkey\v1.1.37.02\AutoHotkeyU64.exe
+
+The .cmd launcher calls that runner directly.
